@@ -3,7 +3,7 @@ class MagicMouseSilenceClick < Formula
   homepage "https://github.com/sanghyun1128/magic-mouse-silence-click"
   url "https://github.com/sanghyun1128/magic-mouse-silence-click/archive/refs/tags/v0.1.0.tar.gz"
   version "0.1.0"
-  sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+  sha256 "7b835e6d2a0c676097f776a2a32744f72c8fd8d74946824ce42c311281d840b6"
   license "MIT"
   head "https://github.com/sanghyun1128/magic-mouse-silence-click.git", branch: "main"
 
