@@ -1,0 +1,125 @@
+name: Release & Homebrew Update
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and publish (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version from tag
+        id: meta
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit tests
+        run: swift test --enable-swift-testing
+
+      - name: Build Universal .app bundle and release archives
+        run: |
+          chmod +x scripts/build-app.sh
+          UNIVERSAL=1 VERSION="${{ steps.meta.outputs.version }}" ./scripts/build-app.sh
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          VERSION="${{ steps.meta.outputs.version }}"
+          VERSIONED_ZIP="dist/MagicMouseSilenceClick-${VERSION}-macos.zip"
+          LATEST_ZIP="dist/MagicMouseSilenceClick-macos.zip"
+
+          cat > /tmp/release-notes.md <<EOF
+          ## Magic Mouse Silence Click ${TAG}
+
+          매직트랙패드의 **탭하여 클릭하기(Tap to click)** 처럼 Apple Magic Mouse에서도 가볍게 터치만으로 클릭되게 해 주는 메뉴바 앱입니다.
+
+          ### Homebrew로 설치 (권장)
+          \`\`\`bash
+          brew tap ${{ github.repository_owner }}/magic-mouse-silence-click https://github.com/${{ github.repository }}.git
+          brew install --cask magic-mouse-silence-click
+          open -a MagicMouseSilenceClick
+          \`\`\`
+
+          ### 직접 다운로드 설치
+          1. 아래 **Assets**에서 \`MagicMouseSilenceClick-${VERSION}-macos.zip\` (또는 \`MagicMouseSilenceClick-macos.zip\`) 다운로드 후 압축 해제
+          2. \`MagicMouseSilenceClick.app\`을 \`/Applications\`(응용 프로그램) 폴더로 이동 후 실행 (처음 열 때 보안 경고가 뜨면 우클릭 > 열기 또는 \`xattr -dr com.apple.quarantine /Applications/MagicMouseSilenceClick.app\`)
+          3. **시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용**에서 **Magic Mouse Silence Click** 허용 (최초 1회)
+          EOF
+          sed -i '' 's/^          //' /tmp/release-notes.md
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$VERSIONED_ZIP" "$LATEST_ZIP" dist/SHA256SUMS.txt --clobber
+          else
+            gh release create "$TAG" "$VERSIONED_ZIP" "$LATEST_ZIP" dist/SHA256SUMS.txt \
+              --title "Magic Mouse Silence Click ${TAG}" \
+              --notes-file /tmp/release-notes.md
+          fi
+
+      - name: Update Homebrew Cask and Formula SHA256 on main branch
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          export ZIP_SHA256="$(shasum -a 256 "dist/MagicMouseSilenceClick-${RELEASE_VERSION}-macos.zip" | awk '{print $1}')"
+          curl -fsSL "https://github.com/${REPO_SLUG}/archive/refs/tags/${RELEASE_TAG}.tar.gz" -o /tmp/source.tar.gz
+          export SRC_SHA256="$(shasum -a 256 /tmp/source.tar.gz | awk '{print $1}')"
+
+          git fetch origin main
+          git checkout -B main origin/main
+
+          ruby -e '
+            ver = ENV.fetch("RELEASE_VERSION")
+            tag = ENV.fetch("RELEASE_TAG")
+            repo = ENV.fetch("REPO_SLUG")
+            zip_sha = ENV.fetch("ZIP_SHA256")
+            src_sha = ENV.fetch("SRC_SHA256")
+
+            cask_path = "Casks/magic-mouse-silence-click.rb"
+            cask = File.read(cask_path)
+            cask.sub!(/version ".*"/, "version \"#{ver}\"")
+            cask.sub!(/sha256 (:no_check|"[0-9a-fA-F]+")/, "sha256 \"#{zip_sha}\"")
+            File.write(cask_path, cask)
+
+            formula_path = "Formula/magic-mouse-silence-click.rb"
+            formula = File.read(formula_path)
+            formula.sub!(/url ".*"/, "url \"https://github.com/#{repo}/archive/refs/tags/#{tag}.tar.gz\"")
+            formula.sub!(/version ".*"/, "version \"#{ver}\"")
+            formula.sub!(/sha256 ".*"/, "sha256 \"#{src_sha}\"")
+            File.write(formula_path, formula)
+          '
+
+          ruby -c Casks/magic-mouse-silence-click.rb
+          ruby -c Formula/magic-mouse-silence-click.rb
+
+          git config user.name "이상현"
+          git config user.email "sanghyun1128@gmail.com"
+          git add Casks/magic-mouse-silence-click.rb Formula/magic-mouse-silence-click.rb
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): update Homebrew cask & formula for ${RELEASE_TAG} [skip ci]"
+            git push origin HEAD:main
+          fi
