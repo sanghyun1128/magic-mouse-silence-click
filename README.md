@@ -61,14 +61,37 @@ brew uninstall --cask --zap magic-mouse-silence-click
 
 ---
 
-## 최초 1회 권한 설정 (설치 직후 1번만)
+## 손쉬운 사용(Accessibility) 권한 허용 방법 (최초 1회)
 
-macOS 보안 정책상 클릭 이벤트를 전달하려면 **손쉬운 사용(Accessibility)** 권한이 필요합니다.
+macOS 보안 정책상 가상의 마우스 클릭 이벤트를 전달하려면 **손쉬운 사용(Accessibility)** 권한 허용이 반드시 필요합니다.
 
-1. 앱을 처음 실행하면 권한 요청 안내가 자동으로 열립니다.
-2. **시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용**에서 **`Magic Mouse Silence Click`** 스위치를 켭니다.
-3. 스위치를 켜는 **즉시 앱 재시작 없이** 메뉴바의 마우스 아이콘(`🖱️`)이 활성화되며 터치 클릭이 작동합니다.
-4. **로그인 시 자동 실행**도 첫 실행 시 자동으로 켜지므로 이후 맥을 재부팅해도 신경 쓸 필요가 없습니다.
+### 1. 권한 허용 순서
+
+1. **설정 창 열기** (아래 3가지 중 편한 방법 사용)
+   - 앱 첫 실행 시 뜨는 권한 안내 팝업에서 **`시스템 설정 열기`** 버튼 클릭
+   - 또는 화면 우측 상단 메뉴바의 **`⚠️` 아이콘 클릭 → `⚠️ 손쉬운 사용 권한 허용하기...`** 클릭
+   - 또는 직접 **`(애플 메뉴) > 시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용`** 으로 이동 (터미널에서 아래 명령으로 바로 열 수도 있습니다):
+     ```bash
+     open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+     ```
+2. **스위치 켜기**
+   - 목록에서 **`Magic Mouse Silence Click`** (또는 `MagicMouseSilenceClick`) 오른쪽의 **토글 스위치를 켭니다(ON)**.
+   - Touch ID(지문) 또는 Mac 로그인 암호를 입력해 승인합니다.
+3. **활성화 확인**
+   - 스위치를 켜는 **즉시 앱을 재시작할 필요 없이** 상단 메뉴바 아이콘이 마우스 모양(`🖱️`)으로 바뀌며 `● 매직마우스 연결됨 (터치 클릭 활성)` 상태가 됩니다.
+   - **로그인 시 자동 실행**도 첫 실행 시 기본 활성화됩니다.
+
+### 2. 목록에 앱이 보이지 않거나 업데이트 후 작동하지 않을 때
+
+- **목록에 `Magic Mouse Silence Click`이 없을 때**
+  - `손쉬운 사용` 목록 아래쪽의 **`+` 버튼** 클릭 → **`응용 프로그램(Applications)`** 폴더 이동 → **`MagicMouseSilenceClick.app`** 선택 후 **`열기`** 를 누르면 추가됩니다.
+- **업데이트(`brew upgrade`) 또는 재설치 후 스위치는 켜져 있는데 터치 클릭이 안 될 때**
+  - 무료 배포(Ad-hoc 서명) 특성상 앱이 새 버전으로 교체되면 macOS가 이전 버전의 권한 기록과 다른 앱으로 판단할 수 있습니다.
+  - `손쉬운 사용` 목록에서 `Magic Mouse Silence Click`을 선택하고 아래 **`-` 버튼으로 제거한 뒤 다시 추가**하거나, 터미널에서 아래 두 줄을 실행해 권한을 초기화한 뒤 다시 스위치를 켜 주세요:
+    ```bash
+    tccutil reset Accessibility io.github.sanghyun1128.magic-mouse-silence-click
+    open -a MagicMouseSilenceClick
+    ```
 
 ---
 
