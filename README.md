@@ -27,9 +27,14 @@
 
 ```bash
 brew tap sanghyun1128/magic-mouse-silence-click https://github.com/sanghyun1128/magic-mouse-silence-click.git
+brew trust sanghyun1128/magic-mouse-silence-click
 brew install --cask magic-mouse-silence-click
 open -a MagicMouseSilenceClick
 ```
+
+> **💡 `Refusing to load cask ... from untrusted tap` 오류가 뜰 경우**
+> 최신 Homebrew(7.x 이상)는 공식 저장소 외 외부 Tap을 처음 사용할 때 신뢰 확인을 요구합니다.
+> 위의 `brew trust sanghyun1128/magic-mouse-silence-click` (또는 `brew trust --cask sanghyun1128/magic-mouse-silence-click/magic-mouse-silence-click`) 명령을 먼저 실행해 신뢰 등록을 해 주면 정상 설치됩니다. (`brew trust` 명령이 없는 구버전 Homebrew에서는 해당 줄을 생략하면 됩니다.)
 
 업데이트 및 제거도 표준 `brew` 명령으로 관리할 수 있습니다:
 

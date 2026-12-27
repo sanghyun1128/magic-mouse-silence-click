@@ -48,6 +48,7 @@ end
 EOF
 
 echo "==> Installing via Homebrew Cask (${TAP_NAME}/magic-mouse-silence-click)..."
+brew trust "${TAP_NAME}" 2>/dev/null || true
 HOMEBREW_NO_AUTO_UPDATE=1 brew reinstall --cask "${TAP_NAME}/magic-mouse-silence-click"
 
 echo "==> Launching MagicMouseSilenceClick.app..."

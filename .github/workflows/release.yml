@@ -63,6 +63,7 @@ jobs:
           ### Homebrew로 설치 (권장)
           \`\`\`bash
           brew tap ${{ github.repository_owner }}/magic-mouse-silence-click https://github.com/${{ github.repository }}.git
+          brew trust ${{ github.repository_owner }}/magic-mouse-silence-click
           brew install --cask magic-mouse-silence-click
           open -a MagicMouseSilenceClick
           \`\`\`
