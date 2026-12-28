@@ -10,7 +10,7 @@ cert="$dir/DeveloperIDApplication.cer"
 gh repo view "$repo" --json nameWithOwner --jq .nameWithOwner
 team=$(/usr/bin/openssl x509 -in "$cert" -inform DER -noout -subject -nameopt RFC2253 | sed -nE 's/.*OU=([A-Z0-9]{10}),.*/\1/p')
 [[ "$team" =~ ^[A-Z0-9]{10}$ ]] || exit 1
-IFS= read -rsp '인증서 백업(.p12) 암호: ' pass; echo
+IFS= read -rsp '인증서 백업(.p12) 암호 (입력 내용은 보이지 않습니다): ' pass; echo
 [[ -n "$pass" ]] || exit 1
 expected=$(/usr/bin/openssl x509 -in "$cert" -inform DER -noout -modulus)
 actual=$(printf '%s\n' "$pass" | /usr/bin/openssl pkcs12 -in "$p12" -passin stdin -nocerts -nodes | /usr/bin/openssl rsa -noout -modulus)
@@ -18,12 +18,11 @@ actual=$(printf '%s\n' "$pass" | /usr/bin/openssl pkcs12 -in "$p12" -passin stdi
 echo '인증서와 개인 키가 일치합니다.'
 echo '공증용 앱 암호는 account.apple.com → 로그인 및 보안 → 앱 암호에서 생성하세요.'
 read -rp 'Apple 계정 이메일: ' account
-IFS= read -rsp 'Apple 공증용 앱 전용 암호 (계정 로그인 암호 사용 금지): ' app_pass; echo
-[[ -n "$account" && -n "$app_pass" ]] || exit 1
 echo "$repo GitHub Actions Secrets에 공용 서명 키(.p12), 백업 암호, Apple 계정, 팀 ID, 앱 전용 암호를 등록합니다."
 echo '이 저장소의 워크플로가 다른 앱에도 사용할 수 있는 서명 권한을 갖게 됩니다.'
-read -rp '등록하려면 YES 입력: ' ok
-[[ "$ok" == YES ]] || exit 1
+echo '입력한 암호는 화면에 표시되지 않습니다. Return을 누르면 등록됩니다. 취소는 Ctrl+C입니다.'
+IFS= read -rsp 'Apple 공증용 앱 전용 암호 (xxxx-xxxx-xxxx-xxxx): ' app_pass; echo
+[[ "$account" == *@* && "$app_pass" =~ ^[[:alnum:]]{4}(-[[:alnum:]]{4}){3}$ ]] || { echo '계정 이메일이나 앱 전용 암호 형식을 확인하세요.'; exit 1; }
 set_secret() { gh secret set "$1" --repo "$repo"; }
 printf %s "$team" | set_secret APPLE_TEAM_ID
 printf %s "$account" | set_secret APPLE_ID
