@@ -10,11 +10,12 @@ final class TouchLog: @unchecked Sendable {
         get { !UserDefaults.standard.bool(forKey: "disableTouchLog") }
         set { UserDefaults.standard.set(!newValue, forKey: "disableTouchLog") }
     }
-    static let retentionChoices = [1, 3, 7]
+    static let retentionChoices = [1, 3, 7, 14]
+    static let defaultRetentionDays = 7
     var retentionDays: Int {
         get {
             let days = UserDefaults.standard.integer(forKey: "touchLogRetentionDays")
-            return Self.retentionChoices.contains(days) ? days : 1
+            return Self.retentionChoices.contains(days) ? days : Self.defaultRetentionDays
         }
         set {
             guard Self.retentionChoices.contains(newValue) else { return }
@@ -45,10 +46,10 @@ final class TouchLog: @unchecked Sendable {
     }
 
     func record(_ contact: TapRecognizer.ContactReport, at now: Date = Date(),
-                queueDelay: TimeInterval? = nil, failure: String? = nil) {
+                queueDelay: TimeInterval? = nil, failure: String? = nil, dispatchDrift: CGFloat? = nil) {
         guard isEnabled else { return }
         queue.async {
-            self.append(contact.logLine(queueDelay: queueDelay, failure: failure), at: now)
+            self.append(contact.logLine(queueDelay: queueDelay, failure: failure, dispatchDrift: dispatchDrift), at: now)
         }
     }
 
@@ -110,24 +111,39 @@ final class TouchLog: @unchecked Sendable {
 }
 
 extension TouchLog {
-    func evidence(profile: TapProfile, goal: TapEvidence.Goal, since: Date) async -> TapEvidence {
+    func evidence(profile: TapProfile, goal: TapEvidence.Goal, incident: TapIncident, since: Date) async -> TapAnalysis {
+        await scan(profile: profile, since: since, initial: TapAnalysis(profile: profile, goal: goal, incident: incident)) {
+            $0.record($1, at: $2)
+        }
+    }
+
+    func grip(profile: TapProfile, since: Date) async -> GripAnalysis {
+        let config = profile.config
+        return await scan(profile: profile, since: since, initial: GripAnalysis()) { analysis, line, _ in
+            analysis.record(line, config: config)
+        }
+    }
+
+    private func scan<Result: Sendable>(profile: TapProfile, since: Date, initial: Result,
+            record: @escaping @Sendable (inout Result, String, Date) -> Void) async -> Result {
         let directory = directory
         let hours = retentionDays * 24
         return await Task.detached(priority: .utility) {
-            var evidence = TapEvidence(profile: profile, goal: goal)
+            var evidence = initial
+            let filter = ContactLogFilter(profile: profile)
             let formatter = ISO8601DateFormatter()
             formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
             let now = Date()
             let cutoff = max(since, now.addingTimeInterval(-3600 * Double(hours)))
             let hour = Int(now.timeIntervalSince1970 / 3600)
-            var remaining = 20_000
+            var remaining = 50_000
             for offset in 0...hours {
                 if hour - offset < Int(cutoff.timeIntervalSince1970 / 3600) { break }
                 let url = directory.appendingPathComponent(TouchLogFiles.name(hour: hour - offset))
                 guard let file = try? FileHandle(forReadingFrom: url) else { continue }
                 defer { try? file.close() }
                 guard let end = try? file.seekToEnd() else { continue }
-                let length = min(end, 4 * 1024 * 1024)
+                let length = min(end, 8 * 1024 * 1024)
                 guard (try? file.seek(toOffset: end - length)) != nil,
                       let data = try? file.read(upToCount: Int(length)) else { continue }
                 let lines = String(decoding: data, as: UTF8.self).split(separator: "\n")
@@ -135,7 +151,8 @@ extension TouchLog {
                     guard let stamp = line.prefix(40).split(separator: " ").first,
                           let date = formatter.date(from: String(stamp)),
                           date >= cutoff, date <= now else { continue }
-                    evidence.record(String(line))
+                    let entry = String(line)
+                    if filter.accepts(entry) { record(&evidence, entry, date) }
                     remaining -= 1
                     if remaining == 0 { return evidence }
                 }

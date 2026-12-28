@@ -45,6 +45,9 @@ package struct TapProfile: Equatable, Sendable {
     package private(set) var values: [String: Int] = [:]
 
     package init(_ stored: [String: Int] = [:]) {
+        for edge in GripEdge.allCases {
+            if let value = stored[edge.rawValue] { self[edge] = value }
+        }
         for option in TapOption.allCases {
             if let value = stored[option.rawValue] { self[option] = value }
         }
@@ -59,8 +62,21 @@ package struct TapProfile: Equatable, Sendable {
         }
     }
 
+    package subscript(edge: GripEdge) -> Int {
+        get { values[edge.rawValue] ?? edge.initial }
+        set {
+            guard edge.range.contains(newValue) else { return }
+            values[edge.rawValue] = newValue == edge.initial ? nil : newValue
+        }
+    }
+
     package var config: TapRecognizerConfig {
         var config = TapRecognizerConfig()
+        config.edgeExclusionX = Float(self[.leftRail]) / 100
+        if self[.rightRail] != self[.leftRail] {
+            config.rightEdgeExclusionX = Float(self[.rightRail]) / 100
+        }
+        config.rearPalmExclusionY = Float(self[.rear]) / 100
         config.minTapDuration = Double(self[.minimum]) / 1000
         config.maxTapDuration = Double(self[.maximum]) / 1000
         config.maxTapTravelMM = Float(self[.travel]) / 10
@@ -118,10 +134,15 @@ package struct TapEvidence: Sendable {
             blocked += 1
             return
         }
+        var failedLimits: Substring?
+        var stepCrossings: Substring?
         var metrics: [Substring: Double] = [:]
         for field in fields.dropFirst() {
             let pair = field.split(separator: "=", maxSplits: 1)
-            if pair.count == 2, let value = Double(pair[1]), value.isFinite, value >= 0 {
+            guard pair.count == 2 else { continue }
+            if pair[0] == "failedLimits" { failedLimits = pair[1]; continue }
+            if pair[0] == "stepCrossings" { stepCrossings = pair[1]; continue }
+            if let value = Double(pair[1]), value.isFinite, value >= 0 {
                 metrics[pair[0]] = value
             }
         }
@@ -135,6 +156,17 @@ package struct TapEvidence: Sendable {
         total += 1
         if click { clicks += 1 }
         guard click == (goal == .accidental) else { return }
+        // New entries carry the comparisons made before rounding to log units.
+        // Only one failed limit can be resolved by a one-step relaxation.
+        if let failedLimits, let stepCrossings {
+            let crossings = stepCrossings.split(separator: ",")
+            for option in TapOption.allCases where crossings.contains(Substring(option.rawValue)) {
+                if click ? failedLimits == "none" : (failedLimits == option.rawValue && result == option.rejection) {
+                    counts[option, default: 0] += 1
+                }
+            }
+            return
+        }
         func passes(_ option: TapOption, _ limit: Int) -> Bool? {
             let value: Double?
             switch option {
@@ -164,6 +196,8 @@ package struct TapEvidence: Sendable {
             }
         }
     }
+
+    package func support(for option: TapOption) -> Int { counts[option, default: 0] }
 
     package var candidates: [Candidate] {
         guard total >= 30 else { return [] }

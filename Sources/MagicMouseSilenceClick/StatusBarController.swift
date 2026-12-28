@@ -127,7 +127,8 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         menu.addItem(withTitle: "탭 인식 설정 및 로그 기반 AI 최적화…", action: #selector(openTuning), keyEquivalent: "").target = self
         menu.addItem(loggingMenuItem)
         for days in TouchLog.retentionChoices {
-            let title = days == 1 ? "24시간 (기본값)" : "\(days)일"
+            let duration = days == 1 ? "24시간" : "\(days)일"
+            let title = duration + (days == TouchLog.defaultRetentionDays ? " (기본값)" : "")
             let item = retentionMenu.addItem(withTitle: title, action: #selector(changeRetention(_:)), keyEquivalent: "")
             item.target = self
             item.tag = days

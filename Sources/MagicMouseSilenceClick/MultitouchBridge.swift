@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import CoreFoundation
 import Darwin
 import Foundation
@@ -131,7 +132,7 @@ final class MultitouchBridge: @unchecked Sendable {
 
     var onDeviceCountChanged: ((Int) -> Void)?
 
-    private(set) var connectedDeviceCount: Int = 0
+    @Published private(set) var connectedDeviceCount: Int = 0
 
     init(
         settings: SystemMouseSettings,

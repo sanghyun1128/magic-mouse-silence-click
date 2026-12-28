@@ -26,10 +26,11 @@ final class ClickSynthesizer: @unchecked Sendable {
         queue.async { [debugLogging] in
             let start = ProcessInfo.processInfo.systemUptime
             var failure: String?
+            var dispatchDrift: CGFloat?
             defer {
                 if let report {
                     TouchLog.shared.record(report, at: Date(timeIntervalSinceNow: timestamp - ProcessInfo.processInfo.systemUptime),
-                                           queueDelay: start - timestamp, failure: failure)
+                                           queueDelay: start - timestamp, failure: failure, dispatchDrift: dispatchDrift)
                 }
             }
             guard AXIsProcessTrusted() else {
@@ -42,6 +43,8 @@ final class ClickSynthesizer: @unchecked Sendable {
 
             // Never redirect a queued tap to a new cursor target or into a drag.
             let current = monitor.snapshot()
+            let movement = hypot(current.cursorPosition.x - location.x, current.cursorPosition.y - location.y)
+            dispatchDrift = movement
             guard ProcessInfo.processInfo.systemUptime - timestamp <= 0.150 else {
                 failure = "staleTap"
                 return
@@ -51,7 +54,7 @@ final class ClickSynthesizer: @unchecked Sendable {
                 failure = "interveningInput"
                 return
             }
-            guard hypot(current.cursorPosition.x - location.x, current.cursorPosition.y - location.y) <= maxDrift else {
+            guard movement <= maxDrift else {
                 failure = "cursorMoved"
                 return
             }
