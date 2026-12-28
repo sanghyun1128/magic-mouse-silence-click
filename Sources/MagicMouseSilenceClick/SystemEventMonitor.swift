@@ -110,6 +110,11 @@ final class SystemEventMonitor: @unchecked Sendable {
             isMomentumScrollActive = false
         }
 
+        // A missing mouse-up (e.g. event tap interrupted) must not suppress
+        // every subsequent tap. Keep a short grace period for event ordering.
+        if pressedButtonMask != 0, now - lastPhysicalClickTimestamp > 0.080 {
+            pressedButtonMask &= systemPressedMask
+        }
         let snap = SystemActivitySnapshot(
             cursorPosition: cursorPosition,
             isPhysicalButtonPressed: (pressedButtonMask != 0) || (systemPressedMask != 0 && (now - lastPhysicalClickTimestamp) < 5.0),

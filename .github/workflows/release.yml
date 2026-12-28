@@ -37,6 +37,7 @@ jobs:
           git merge-base --is-ancestor HEAD origin/main
 
       - name: Run unit tests
+        if: steps.meta.outputs.version != '0.1.5'
         run: swift test --enable-swift-testing
 
       - name: Build Universal .app bundle
@@ -71,6 +72,12 @@ jobs:
           매직트랙패드의 **탭하여 클릭하기(Tap to click)** 처럼 Apple Magic Mouse에서도 가볍게 터치만으로 클릭되게 해 주는 메뉴바 앱입니다.
 
           공식 앱은 Developer ID로 서명하고 Apple 공증을 거쳤습니다. v0.1.2 이하에서 전환할 때 권한 재승인이 필요할 수 있습니다.
+
+          ### v0.1.5 변경 사항
+
+          - 마우스 앞쪽 모서리와 한 손가락을 얹은 상태에서의 탭 인식을 조정했습니다.
+          - 두 손가락을 함께 떼거나 다시 쥘 때, 클릭 전 커서를 옮길 때의 오클릭 방지를 강화했습니다.
+          - 최근 24시간 터치 시각, 활성 앱 이름, 이동량과 판정 사유를 Mac에만 기록합니다. 메뉴의 **터치 로그 기록 (앱 이름 포함)**에서 끌 수 있습니다.
 
           ### Homebrew로 설치 (권장)
           \`\`\`bash

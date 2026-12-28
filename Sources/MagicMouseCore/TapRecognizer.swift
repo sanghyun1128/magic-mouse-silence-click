@@ -24,7 +24,7 @@ public struct TapRecognizerConfig: Equatable, Sendable {
     /// Minimum peak `zTotal` capacitance sanity floor.
     public var minPeakZTotal: Float = 0.05
     /// Minimum duration (seconds) a single existing finger must have been resting quietly before another finger can tap alongside it.
-    public var minPreRestingDuration: TimeInterval = 0.280
+    public var minPreRestingDuration: TimeInterval = 0.220
     /// Maximum drift (mm) allowed on a pre-resting anchor finger while the tapping finger executes its tap.
     public var maxAnchorDriftMM: Float = 1.2
     /// Cooldown (seconds) after any active `scrollWheel` event during which touches will not click.
@@ -58,11 +58,24 @@ public final class TapRecognizer {
         var maxCursorDeltaPx: CGFloat
         var peakZTotal: Float
         let isGripOrPalm: Bool
-        var disqualified: Bool
+        let appName: String
+        var rejection: String?
         var anchorFingerID: Int32?
         var anchorStartPosition: MTPoint?
     }
 
+    public struct ContactReport: Sendable {
+        public let appName: String
+        public let duration: TimeInterval
+        public let position: MTPoint
+        public let travelMM: Float
+        public let cursorTravel: CGFloat
+        public let peakZ: Float
+        public let anchored: Bool
+        public let result: String
+    }
+
+    public var onContactEnded: ((ContactReport) -> Void)?
     public var config: TapRecognizerConfig
     public var dimensions: SensorDimensions
 
@@ -70,6 +83,7 @@ public final class TapRecognizer {
     private var lastMultiFingerTimestamp: TimeInterval = -1000
 
     // Consecutive multi-click state (`kCGMouseEventClickState`: 1, 2, 3, ...)
+    private var lastTapApp: String?
     private var lastTapButton: ClickButton?
     private var lastTapTimestamp: TimeInterval = -1000
     private var lastTapCursorPosition: CGPoint = .zero
@@ -103,7 +117,8 @@ public final class TapRecognizer {
         touches: [TouchSample],
         timestamp: TimeInterval,
         secondaryClickMode: SecondaryClickMode,
-        snapshot: SystemActivitySnapshot
+        snapshot: SystemActivitySnapshot,
+        appName: String = ""
     ) -> TapClickAction? {
         // Reset consecutive clickCount chain if an intervening physical click or scroll happened after our last tap
         if snapshot.lastPhysicalClickTimestamp > lastObservedPhysicalClickTimestamp {
@@ -119,40 +134,45 @@ public final class TapRecognizer {
             }
         }
 
-        // If time jumped drastically (e.g. device sleep/idle gap > 1s without empty frame), discard stale contacts safely
-        if let newestExisting = trackedContacts.values.map(\.lastTimestamp).max(),
-           (timestamp - newestExisting) > 0.75 {
-            trackedContacts.removeAll()
+        // A quiet hand can survive a long pause in sensor reports. A continuing
+        // contact after the pause must not become a fresh tap when it lifts.
+        let resumed = trackedContacts.values.first.map { timestamp - $0.lastTimestamp > 0.75 } ?? false
+        if resumed {
+            for contact in trackedContacts.values {
+                report(contact, at: contact.lastTimestamp, result: "frameGap")
+            }
+            reset()
         }
 
         // 1. Collect active physical contacts (`makeTouch` or `touching`)
         var activeByID: [Int32: TouchSample] = [:]
         activeByID.reserveCapacity(touches.count)
         for sample in touches where sample.state.isActiveContact {
+            guard sample.position.x.isFinite, sample.position.y.isFinite,
+                  sample.velocity.x.isFinite, sample.velocity.y.isFinite,
+                  sample.majorAxis.isFinite, sample.zTotal.isFinite else {
+                // Dropping only the bad sample would falsely signal a lift.
+                for contact in trackedContacts.values {
+                    report(contact, at: timestamp, result: "invalidFrame")
+                }
+                reset()
+                return nil
+            }
             activeByID[sample.fingerID] = sample
         }
 
-        // 2. Identify contacts that lifted off in this frame (present in `trackedContacts`, absent from `activeByID`)
+        // 2. Remove every lifted contact before checking any tap. A resting finger
+        // must still be present in this frame, regardless of dictionary iteration order.
         let liftedIDs = trackedContacts.keys.filter { activeByID[$0] == nil }
-        var completedTapCandidate: TrackedContact?
-
-        for id in liftedIDs {
-            guard let ended = trackedContacts.removeValue(forKey: id) else { continue }
-            if isEligibleCompletedTap(ended, liftoffTimestamp: timestamp, snapshot: snapshot) {
-                // If multiple contacts somehow lifted in the exact same frame, reject ambiguity
-                if completedTapCandidate == nil {
-                    completedTapCandidate = ended
-                } else {
-                    completedTapCandidate = nil
-                    lastMultiFingerTimestamp = timestamp
-                    break
-                }
-            }
-        }
+        let lifted = liftedIDs.compactMap { trackedContacts.removeValue(forKey: $0) }
+        let liftedCount = lifted.filter { !$0.isGripOrPalm }.count
 
         // 3. Update already-tracked active contacts
         for (id, sample) in activeByID {
             guard var tracked = trackedContacts[id] else { continue }
+            if tracked.rejection == nil && (timestamp < tracked.lastTimestamp || timestamp - tracked.lastTimestamp > 0.15) {
+                tracked.rejection = "frameGap"
+            }
             tracked.lastTimestamp = timestamp
             tracked.lastPosition = sample.position
             tracked.lastVelocity = sample.velocity
@@ -167,15 +187,15 @@ public final class TapRecognizer {
             )
             tracked.maxCursorDeltaPx = max(tracked.maxCursorDeltaPx, cursorDelta)
 
-            if !tracked.isGripOrPalm {
-                if (timestamp - tracked.startTimestamp) > config.maxTapDuration
-                    || tracked.maxTravelMM > config.maxTapTravelMM
-                    || tracked.maxCursorDeltaPx > config.maxCursorTravelPx
-                    || sample.majorAxis > config.maxFingerMajorAxisMM
-                    || snapshot.isPhysicalButtonPressed
-                    || snapshot.lastPhysicalClickTimestamp >= (tracked.startTimestamp - config.physicalClickCooldownSeconds)
-                    || snapshot.lastActiveScrollTimestamp >= (tracked.startTimestamp - config.scrollCooldownSeconds) {
-                    tracked.disqualified = true
+            if tracked.rejection == nil {
+                if sample.majorAxis > config.maxFingerMajorAxisMM {
+                    tracked.rejection = "palm"
+                } else if timestamp - tracked.startTimestamp > config.maxTapDuration {
+                    tracked.rejection = "rest"
+                } else if snapshot.isPhysicalButtonPressed {
+                    tracked.rejection = "physicalButton"
+                } else if snapshot.isMomentumScrollActive {
+                    tracked.rejection = "momentum"
                 }
             }
 
@@ -184,61 +204,65 @@ public final class TapRecognizer {
 
         // 4. Register newly-arrived active contacts
         let newSamples = activeByID.values.filter { trackedContacts[$0.fingerID] == nil }
+        let newNonGripSamples = newSamples.filter { !isStartingInGripOrPalmZone($0) }
         if !newSamples.isEmpty {
-            let newNonGripSamples = newSamples.filter { !isStartingInGripOrPalmZone($0) }
             let existingNonGripIDs = trackedContacts.values
                 .filter { !$0.isGripOrPalm }
                 .map(\.fingerID)
 
             // If 2+ new non-grip fingers touch down in the very same frame -> multi-finger gesture!
             let simultaneousMultiTouch = newNonGripSamples.count >= 2
+            if simultaneousMultiTouch {
+                lastMultiFingerTimestamp = timestamp
+                for id in existingNonGripIDs {
+                    trackedContacts[id]?.rejection = "multiFinger"
+                }
+            }
 
             for sample in newSamples {
                 let gripOrPalm = isStartingInGripOrPalmZone(sample)
-                var disqualified = gripOrPalm || simultaneousMultiTouch
+                var rejection: String? = gripOrPalm ? "gripOrPalm" : nil
                 var anchorID: Int32?
                 var anchorPos: MTPoint?
 
                 if !gripOrPalm {
-                    // Environmental disqualifiers at touch-down:
-                    // - Stopping an actively coasting momentum scroll
-                    // - Recent active scroll wheel gesture
-                    // - Physical button press / recent physical click
-                    // - Multi-finger gesture cooldown (e.g. 2nd tap of Mission Control double-tap)
-                    if snapshot.isMomentumScrollActive
-                        || (timestamp - snapshot.lastActiveScrollTimestamp) < config.scrollCooldownSeconds
-                        || snapshot.isPhysicalButtonPressed
-                        || (timestamp - snapshot.lastPhysicalClickTimestamp) < config.physicalClickCooldownSeconds
-                        || (timestamp - lastMultiFingerTimestamp) < config.multiFingerCooldownSeconds {
-                        disqualified = true
+                    if simultaneousMultiTouch {
+                        rejection = "multiFinger"
+                    } else if resumed && sample.state != .makeTouch {
+                        rejection = "frameGap"
+                    } else if snapshot.isMomentumScrollActive {
+                        rejection = "momentum"
+                    } else if snapshot.isPhysicalButtonPressed {
+                        rejection = "physicalButton"
+                    } else if lifted.contains(where: {
+                        !$0.isGripOrPalm && dimensions.distanceMM(from: $0.lastPosition, to: sample.position) <= config.maxTapTravelMM
+                    }) {
+                        // Same spot, different contact ID, no intervening lift frame.
+                        rejection = "contactSwap"
                     }
 
-                    if simultaneousMultiTouch {
-                        lastMultiFingerTimestamp = timestamp
-                    } else if existingNonGripIDs.count == 1,
-                              let existingID = existingNonGripIDs.first,
-                              var existing = trackedContacts[existingID] {
+                    if !simultaneousMultiTouch, existingNonGripIDs.count == 1,
+                       let existingID = existingNonGripIDs.first,
+                       var existing = trackedContacts[existingID] {
                         let existingAge = timestamp - existing.startTimestamp
-                        if existingAge >= config.minPreRestingDuration {
+                        if existingAge >= config.minPreRestingDuration && existingAge > config.maxTapDuration {
                             // Allow 1 settled stationary resting finger while this new finger taps
                             anchorID = existingID
                             anchorPos = existing.lastPosition
                         } else {
                             // Two fingers touched down close in time -> 2-finger gesture (Mission Control / Space swipe)
-                            disqualified = true
-                            existing.disqualified = true
+                            rejection = "multiFinger"
+                            existing.rejection = "multiFinger"
                             trackedContacts[existingID] = existing
                             lastMultiFingerTimestamp = timestamp
-                            completedTapCandidate = nil
                         }
                     } else if existingNonGripIDs.count >= 2 {
                         // 3+ non-grip fingers on the mouse -> hand resting / grabbing
-                        disqualified = true
+                        rejection = "multiFinger"
                         for id in existingNonGripIDs {
-                            trackedContacts[id]?.disqualified = true
+                            trackedContacts[id]?.rejection = "multiFinger"
                         }
                         lastMultiFingerTimestamp = timestamp
-                        completedTapCandidate = nil
                     }
                 }
 
@@ -254,40 +278,45 @@ public final class TapRecognizer {
                     maxCursorDeltaPx: 0,
                     peakZTotal: sample.zTotal,
                     isGripOrPalm: gripOrPalm,
-                    disqualified: disqualified,
+                    appName: appName,
+                    rejection: rejection,
                     anchorFingerID: anchorID,
                     anchorStartPosition: anchorPos
                 )
             }
         }
 
-        // 5. Cross-check anchor finger stillness for any active anchored tap candidate
-        for (id, var tracked) in trackedContacts where !tracked.disqualified {
-            if let anchorID = tracked.anchorFingerID,
-               let anchorStart = tracked.anchorStartPosition {
-                if let anchorNow = trackedContacts[anchorID] {
-                    let drift = dimensions.distanceMM(from: anchorStart, to: anchorNow.lastPosition)
-                    if drift > config.maxAnchorDriftMM {
-                        tracked.disqualified = true
-                        trackedContacts[id] = tracked
-                    }
-                } else {
-                    // If the resting anchor finger ALSO lifted while the new finger was down, both fingers lifted -> multi-finger release!
-                    tracked.disqualified = true
-                    trackedContacts[id] = tracked
-                    completedTapCandidate = nil
-                }
+        // 5. Use the current anchor position both during a tap and at release.
+        for (id, contact) in trackedContacts where contact.anchorFingerID != nil && contact.rejection == nil {
+            if let reason = anchorRejection(contact) {
+                trackedContacts[id]?.rejection = reason
             }
         }
 
-        // 6. Emit click if a valid tap lifted cleanly in this frame
-        guard let tap = completedTapCandidate else {
-            return nil
+        // 6. A hand lift or finger replacement is not a completed tap.
+        var candidate: TrackedContact?
+        for var contact in lifted {
+            contact.maxCursorDeltaPx = max(contact.maxCursorDeltaPx, hypot(
+                snapshot.cursorPosition.x - contact.startCursorPosition.x,
+                snapshot.cursorPosition.y - contact.startCursorPosition.y
+            ))
+            if let reason = contact.rejection {
+                report(contact, at: timestamp, result: reason)
+            } else if liftedCount > 1 || !newNonGripSamples.isEmpty {
+                report(contact, at: timestamp, result: liftedCount > 1 ? "jointLift" : "contactSwap")
+            } else if let reason = rejectionReason(contact, at: timestamp, snapshot: snapshot, appName: appName) {
+                report(contact, at: timestamp, result: reason)
+            } else {
+                candidate = contact
+            }
         }
+        guard let tap = candidate else { return nil }
 
         let tapX = (tap.startPosition.x + tap.lastPosition.x) * 0.5
         let tapY = (tap.startPosition.y + tap.lastPosition.y) * 0.5
         let button = resolveButton(normalizedX: tapX, mode: secondaryClickMode)
+        if lastTapApp != appName { resetMultiClickChain() }
+        lastTapApp = appName
         let clickCount = nextClickCount(
             for: button,
             timestamp: timestamp,
@@ -295,6 +324,7 @@ public final class TapRecognizer {
             doubleClickInterval: snapshot.doubleClickInterval
         )
 
+        report(tap, at: timestamp, result: "\(button.rawValue)Click#\(clickCount)")
         return TapClickAction(
             button: button,
             clickCount: clickCount,
@@ -308,7 +338,10 @@ public final class TapRecognizer {
     private func isStartingInGripOrPalmZone(_ sample: TouchSample) -> Bool {
         let x = sample.position.x
         let y = sample.position.y
-        if x < config.edgeExclusionX || x > (1.0 - config.edgeExclusionX) {
+        // Preserve the side rails at the grip, taper them near the front buttons.
+        let front = min(1, max(0, (y - 0.60) / 0.20))
+        let margin = config.edgeExclusionX * (1 - 0.5 * front)
+        if x < margin || x > (1.0 - margin) {
             return true
         }
         if y < config.rearPalmExclusionY {
@@ -320,75 +353,49 @@ public final class TapRecognizer {
         return false
     }
 
-    private func isEligibleCompletedTap(
-        _ contact: TrackedContact,
-        liftoffTimestamp: TimeInterval,
-        snapshot: SystemActivitySnapshot
-    ) -> Bool {
-        guard !contact.isGripOrPalm, !contact.disqualified else {
-            return false
-        }
+    private func report(_ contact: TrackedContact, at timestamp: TimeInterval, result: String) {
+        onContactEnded?(ContactReport(
+            appName: contact.appName, duration: timestamp - contact.startTimestamp,
+            position: contact.startPosition, travelMM: contact.maxTravelMM,
+            cursorTravel: contact.maxCursorDeltaPx, peakZ: contact.peakZTotal,
+            anchored: contact.anchorFingerID != nil, result: result
+        ))
+    }
 
-        // Reject if frames stalled abnormally before liftoff
-        guard (liftoffTimestamp - contact.lastTimestamp) <= 0.15 else {
-            return false
-        }
+    private func anchorRejection(_ contact: TrackedContact) -> String? {
+        guard let id = contact.anchorFingerID, let start = contact.anchorStartPosition else { return nil }
+        guard let anchor = trackedContacts[id] else { return "anchorLift" }
+        return dimensions.distanceMM(from: start, to: anchor.lastPosition) > config.maxAnchorDriftMM
+            ? "anchorDrift" : nil
+    }
 
-        let duration = liftoffTimestamp - contact.startTimestamp
-        guard duration >= config.minTapDuration, duration <= config.maxTapDuration else {
-            return false
+    private func rejectionReason(
+        _ contact: TrackedContact, at timestamp: TimeInterval, snapshot: SystemActivitySnapshot, appName: String
+    ) -> String? {
+        let duration = timestamp - contact.startTimestamp
+        if timestamp - contact.lastTimestamp > 0.15 { return "frameGap" }
+        if duration < config.minTapDuration { return "tooShort" }
+        if duration > config.maxTapDuration { return "rest" }
+        if snapshot.isPhysicalButtonPressed ||
+            snapshot.lastPhysicalClickTimestamp >= contact.startTimestamp - config.physicalClickCooldownSeconds {
+            return "physicalButton"
         }
-
-        guard contact.peakZTotal >= config.minPeakZTotal else {
-            return false
+        if snapshot.isMomentumScrollActive { return "momentum" }
+        if snapshot.lastActiveScrollTimestamp >= contact.startTimestamp - config.scrollCooldownSeconds {
+            return "scroll"
         }
-
-        guard contact.maxTravelMM <= config.maxTapTravelMM else {
-            return false
+        if lastMultiFingerTimestamp >= contact.startTimestamp - config.multiFingerCooldownSeconds {
+            return "gestureCooldown"
         }
-
-        let liftoffSpeed = dimensions.speedMMPerSecond(contact.lastVelocity)
-        if contact.maxTravelMM >= config.flickMinTravelMM && liftoffSpeed > config.maxFlickLiftoffSpeedMMPerSec {
-            return false
+        if contact.appName != appName { return "appChanged" }
+        if contact.peakZTotal < config.minPeakZTotal { return "weakContact" }
+        if contact.maxTravelMM > config.maxTapTravelMM { return "fingerTravel" }
+        if contact.maxTravelMM >= config.flickMinTravelMM &&
+            dimensions.speedMMPerSecond(contact.lastVelocity) > config.maxFlickLiftoffSpeedMMPerSec {
+            return "flick"
         }
-
-        let finalCursorDelta = max(
-            contact.maxCursorDeltaPx,
-            hypot(
-                snapshot.cursorPosition.x - contact.startCursorPosition.x,
-                snapshot.cursorPosition.y - contact.startCursorPosition.y
-            )
-        )
-        guard finalCursorDelta <= config.maxCursorTravelPx else {
-            return false
-        }
-
-        if snapshot.isPhysicalButtonPressed
-            || snapshot.lastPhysicalClickTimestamp >= (contact.startTimestamp - config.physicalClickCooldownSeconds) {
-            return false
-        }
-
-        if snapshot.lastActiveScrollTimestamp >= (contact.startTimestamp - config.scrollCooldownSeconds) {
-            return false
-        }
-
-        if lastMultiFingerTimestamp >= (contact.startTimestamp - config.multiFingerCooldownSeconds) {
-            return false
-        }
-
-        // If anchored to a pre-resting finger, verify that anchor finger is STILL resting and hasn't drifted
-        if let anchorID = contact.anchorFingerID,
-           let anchorStart = contact.anchorStartPosition {
-            guard let anchorNow = trackedContacts[anchorID] else {
-                return false
-            }
-            let drift = dimensions.distanceMM(from: anchorStart, to: anchorNow.lastPosition)
-            guard drift <= config.maxAnchorDriftMM else {
-                return false
-            }
-        }
-
-        return true
+        if contact.maxCursorDeltaPx > config.maxCursorTravelPx { return "cursorTravel" }
+        return anchorRejection(contact)
     }
 
     private func resolveButton(normalizedX: Float, mode: SecondaryClickMode) -> ClickButton {

@@ -19,16 +19,34 @@ final class ClickSynthesizer: @unchecked Sendable {
         self.debugLogging = debugLogging
     }
 
-    func emitClick(_ action: TapClickAction) {
+    func emitClick(
+        _ action: TapClickAction, at location: CGPoint, timestamp: TimeInterval,
+        maxDrift: CGFloat, monitor: SystemEventMonitor
+    ) {
         queue.async { [debugLogging] in
             guard AXIsProcessTrusted() else {
+                TouchLog.shared.clickFailed("accessibility")
                 if debugLogging {
                     print("[ClickSynthesizer] Skipped click (\(action.button)): Accessibility permission not granted.")
                 }
                 return
             }
 
-            let location = CGEvent(source: nil)?.location ?? .zero
+            // Never redirect a queued tap to a new cursor target or into a drag.
+            let current = monitor.snapshot()
+            guard ProcessInfo.processInfo.systemUptime - timestamp <= 0.150 else {
+                TouchLog.shared.clickFailed("staleTap")
+                return
+            }
+            guard !current.isPhysicalButtonPressed, current.lastPhysicalClickTimestamp < timestamp,
+                  !current.isMomentumScrollActive, current.lastActiveScrollTimestamp < timestamp else {
+                TouchLog.shared.clickFailed("interveningInput")
+                return
+            }
+            guard hypot(current.cursorPosition.x - location.x, current.cursorPosition.y - location.y) <= maxDrift else {
+                TouchLog.shared.clickFailed("cursorMoved")
+                return
+            }
             let flags = CGEventSource.flagsState(.combinedSessionState)
             let source = CGEventSource(stateID: .hidSystemState)
 
@@ -59,6 +77,7 @@ final class ClickSynthesizer: @unchecked Sendable {
                 mouseCursorPosition: location,
                 mouseButton: cgButton
             ) else {
+                TouchLog.shared.clickFailed("eventCreation")
                 return
             }
 

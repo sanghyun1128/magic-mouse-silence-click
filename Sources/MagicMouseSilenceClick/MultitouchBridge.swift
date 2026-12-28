@@ -71,6 +71,7 @@ final class MultitouchBridge: @unchecked Sendable {
             self.registryEntryID = registryEntryID
             self.device = device
             self.recognizer = TapRecognizer(dimensions: dimensions)
+            self.recognizer.onContactEnded = TouchLog.shared.record
         }
     }
 
@@ -86,6 +87,8 @@ final class MultitouchBridge: @unchecked Sendable {
     private var notificationPort: IONotificationPortRef?
     private var matchedIterator: io_iterator_t = 0
     private var terminatedIterator: io_iterator_t = 0
+    private var activationObserver: NSObjectProtocol?
+    private var frontAppName = "unknown" // Accessed on processingQueue
     private var wakeObserver: NSObjectProtocol?
 
     private let settings: SystemMouseSettings
@@ -138,6 +141,17 @@ final class MultitouchBridge: @unchecked Sendable {
             return false
         }
 
+        _ = TouchLog.shared
+        let workspace = NSWorkspace.shared
+        let initialApp = workspace.frontmostApplication?.localizedName ?? "unknown"
+        processingQueue.async { [weak self] in self?.frontAppName = initialApp }
+        activationObserver = workspace.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let name = app?.localizedName ?? "unknown"
+            self?.processingQueue.async { [weak self] in self?.frontAppName = name }
+        }
         setupIOKitNotifications()
         setupSleepWakeNotifications()
         rescanDevices()
@@ -145,6 +159,10 @@ final class MultitouchBridge: @unchecked Sendable {
     }
 
     func stop() {
+        if let activationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
+            self.activationObserver = nil
+        }
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
             self.wakeObserver = nil
@@ -537,7 +555,12 @@ final class MultitouchBridge: @unchecked Sendable {
         guard isEnabled, !context.isStopped else { return }
 
         let now = ProcessInfo.processInfo.systemUptime
-        let count = max(0, min(Int(numTouches), 32))
+        // Malformed frames must not masquerade as an all-fingers-up report.
+        guard (0...32).contains(numTouches), numTouches == 0 || touchesRawPtr != nil else {
+            processingQueue.async { [weak context] in context?.recognizer.reset() }
+            return
+        }
+        let count = Int(numTouches)
         var samples: [TouchSample] = []
         if count > 0, let touchesRawPtr {
             let touchesPtr = touchesRawPtr.assumingMemoryBound(to: MTTouch.self)
@@ -556,9 +579,14 @@ final class MultitouchBridge: @unchecked Sendable {
                 touches: samples,
                 timestamp: now,
                 secondaryClickMode: mode,
-                snapshot: snapshot
+                snapshot: snapshot,
+                appName: self.frontAppName
             ) {
-                self.clickSynthesizer.emitClick(action)
+                self.clickSynthesizer.emitClick(
+                    action, at: snapshot.cursorPosition, timestamp: now,
+                    maxDrift: context.recognizer.config.maxCursorTravelPx,
+                    monitor: self.eventMonitor
+                )
             }
         }
     }

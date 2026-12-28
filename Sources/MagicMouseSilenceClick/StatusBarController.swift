@@ -30,6 +30,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         action: #selector(toggleLaunchAtLogin),
         keyEquivalent: ""
     )
+    private let loggingMenuItem = NSMenuItem(
+        title: "터치 로그 기록 (앱 이름 포함)",
+        action: #selector(toggleLogging),
+        keyEquivalent: ""
+    )
     private let showIconMenuItem = NSMenuItem(
         title: "메뉴 막대에 아이콘 표시",
         action: #selector(toggleMenuBarIcon),
@@ -94,6 +99,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             permissionMenuItem,
             toggleEnabledMenuItem,
             launchAtLoginMenuItem,
+            loggingMenuItem,
             showIconMenuItem,
             openMouseSettingsMenuItem,
             quitMenuItem
@@ -111,6 +117,9 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             menu.addItem(showIconMenuItem)
         }
         menu.addItem(openMouseSettingsMenuItem)
+        menu.addItem(.separator())
+        menu.addItem(loggingMenuItem)
+        menu.addItem(withTitle: "최근 24시간 터치 로그 열기…", action: #selector(openTouchLogs), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(quitMenuItem)
 
@@ -205,6 +214,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
         secondaryModeMenuItem.title = "보조 클릭: \(mode.displayDescription)"
         toggleEnabledMenuItem.state = enabled ? .on : .off
+        loggingMenuItem.state = TouchLog.shared.isEnabled ? .on : .off
         showIconMenuItem.state = statusItem == nil ? .off : .on
         launchAtLoginMenuItem.state = LaunchAtLoginManager.isEnabled ? .on : .off
     }
@@ -254,6 +264,22 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     @objc private func openSystemMouseSettings() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.Mouse-Settings.extension") {
             NSWorkspace.shared.open(url)
+        }
+    }
+
+    @objc private func toggleLogging() {
+        TouchLog.shared.isEnabled.toggle()
+        refreshUI()
+    }
+
+    @objc private func openTouchLogs() {
+        let directory = TouchLog.shared.directory
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            NSWorkspace.shared.open(directory)
+        } catch {
+            NSApp.presentError(error)
         }
     }
 
