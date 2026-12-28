@@ -1,6 +1,6 @@
 cask "magic-mouse-silence-click" do
-  version "0.1.2"
-  sha256 "b7cc0f8237bfbe4d424516e0fe0999a3c3ad118bd4d7cc8873119e35a2822e2a"
+  version "0.1.4"
+  sha256 "4d952318551818725d14b6665d27e09b7cffe75fd12e00028890edde34ee6f70"
 
   url "https://github.com/sanghyun1128/magic-mouse-silence-click/releases/download/v#{version}/MagicMouseSilenceClick-#{version}-macos.zip"
   name "Magic Mouse Silence Click"
@@ -10,12 +10,6 @@ cask "magic-mouse-silence-click" do
   depends_on macos: ">= :sonoma"
 
   app "MagicMouseSilenceClick.app"
-
-  postflight do
-    system_command "/usr/bin/xattr",
-                   args: ["-dr", "com.apple.quarantine", "#{appdir}/MagicMouseSilenceClick.app"],
-                   sudo: false
-  end
 
   caveats <<~EOS
     설치 후 앱을 실행하고 최초 1회 '손쉬운 사용(Accessibility)' 권한을 켜 주세요:
