@@ -1,9 +1,9 @@
 class MagicMouseSilenceClick < Formula
   desc "Tap-to-click for Apple Magic Mouse respecting Secondary Click and gestures"
   homepage "https://github.com/sanghyun1128/magic-mouse-silence-click"
-  url "https://github.com/sanghyun1128/magic-mouse-silence-click/archive/refs/tags/v0.1.5.tar.gz"
-  version "0.1.5"
-  sha256 "ff7729e824350bc3c592379cfb585092afc66ae031cb18cb9f2910ea4f69d854"
+  url "https://github.com/sanghyun1128/magic-mouse-silence-click/archive/refs/tags/v0.2.0.tar.gz"
+  version "0.2.0"
+  sha256 "5b2e82cffaf86bceaac3b23f7b8b4b26fad444cd50563bcaad0b337c78c18209"
   license "MIT"
   head "https://github.com/sanghyun1128/magic-mouse-silence-click.git", branch: "main"
 
