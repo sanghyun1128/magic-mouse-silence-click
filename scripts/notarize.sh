@@ -20,6 +20,9 @@ trap cleanup EXIT
 
 password=$(openssl rand -hex 32)
 security create-keychain -p "$password" "$keychain"
+# codesign resolves identities through the user search list on hosted runners.
+security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
+security set-keychain-settings -lut 21600 "$keychain"
 security unlock-keychain -p "$password" "$keychain"
 printf '%s' "$DEVELOPER_ID_P12_BASE64" | base64 -D > "$work/id.p12"
 security import "$work/id.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
@@ -29,7 +32,7 @@ identity=$(security find-identity -v -p codesigning "$keychain" |
     awk -v team="($APPLE_TEAM_ID)" '/"Developer ID Application: / && index($0,team) {print $2}')
 [[ "$identity" =~ ^[[:xdigit:]]{40}$ ]] || { echo "Expected one matching Developer ID Application identity" >&2; exit 1; }
 
-codesign --force --keychain "$keychain" --sign "$identity" --options runtime --timestamp "$app"
+codesign --force --sign "$identity" --options runtime --timestamp "$app"
 codesign --verify --strict --verbose=2 "$app"
 ditto -c -k --keepParent "$app" "$work/app.zip"
 xcrun notarytool submit "$work/app.zip" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \

@@ -58,7 +58,7 @@ brew uninstall --cask --zap magic-mouse-silence-click
 
 1. [**최신 MagicMouseSilenceClick-macos.zip**](https://github.com/sanghyun1128/magic-mouse-silence-click/releases/latest/download/MagicMouseSilenceClick-macos.zip) 파일을 다운로드하여 압축을 풉니다.
 2. `MagicMouseSilenceClick.app`을 **응용 프로그램(`/Applications`)** 폴더로 옮깁니다.
-3. 응용 프로그램에서 앱을 실행합니다. v0.1.3부터 공식 ZIP과 Homebrew Cask는 Developer ID 서명과 Apple 공증을 거친 앱을 제공합니다.
+3. 응용 프로그램에서 앱을 실행합니다. v0.1.4부터 공식 ZIP과 Homebrew Cask는 Developer ID 서명과 Apple 공증을 거친 앱을 제공합니다.
 
 ---
 
