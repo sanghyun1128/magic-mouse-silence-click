@@ -21,11 +21,19 @@ final class ClickSynthesizer: @unchecked Sendable {
 
     func emitClick(
         _ action: TapClickAction, at location: CGPoint, timestamp: TimeInterval,
-        maxDrift: CGFloat, monitor: SystemEventMonitor
+        maxDrift: CGFloat, monitor: SystemEventMonitor, report: TapRecognizer.ContactReport?
     ) {
         queue.async { [debugLogging] in
+            let start = ProcessInfo.processInfo.systemUptime
+            var failure: String?
+            defer {
+                if let report {
+                    TouchLog.shared.record(report, at: Date(timeIntervalSinceNow: timestamp - ProcessInfo.processInfo.systemUptime),
+                                           queueDelay: start - timestamp, failure: failure)
+                }
+            }
             guard AXIsProcessTrusted() else {
-                TouchLog.shared.clickFailed("accessibility")
+                failure = "accessibility"
                 if debugLogging {
                     print("[ClickSynthesizer] Skipped click (\(action.button)): Accessibility permission not granted.")
                 }
@@ -35,16 +43,16 @@ final class ClickSynthesizer: @unchecked Sendable {
             // Never redirect a queued tap to a new cursor target or into a drag.
             let current = monitor.snapshot()
             guard ProcessInfo.processInfo.systemUptime - timestamp <= 0.150 else {
-                TouchLog.shared.clickFailed("staleTap")
+                failure = "staleTap"
                 return
             }
             guard !current.isPhysicalButtonPressed, current.lastPhysicalClickTimestamp < timestamp,
                   !current.isMomentumScrollActive, current.lastActiveScrollTimestamp < timestamp else {
-                TouchLog.shared.clickFailed("interveningInput")
+                failure = "interveningInput"
                 return
             }
             guard hypot(current.cursorPosition.x - location.x, current.cursorPosition.y - location.y) <= maxDrift else {
-                TouchLog.shared.clickFailed("cursorMoved")
+                failure = "cursorMoved"
                 return
             }
             let flags = CGEventSource.flagsState(.combinedSessionState)
@@ -77,7 +85,7 @@ final class ClickSynthesizer: @unchecked Sendable {
                 mouseCursorPosition: location,
                 mouseButton: cgButton
             ) else {
-                TouchLog.shared.clickFailed("eventCreation")
+                failure = "eventCreation"
                 return
             }
 

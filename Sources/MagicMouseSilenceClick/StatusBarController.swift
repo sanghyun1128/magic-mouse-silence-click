@@ -30,6 +30,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         action: #selector(toggleLaunchAtLogin),
         keyEquivalent: ""
     )
+    private let retentionMenu = NSMenu()
     private let loggingMenuItem = NSMenuItem(
         title: "터치 로그 기록 (앱 이름 포함)",
         action: #selector(toggleLogging),
@@ -54,6 +55,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private let settings: SystemMouseSettings
     private let eventMonitor: SystemEventMonitor
     private let bridge: MultitouchBridge
+    private lazy var tuning = TuningWindow(bridge: bridge)
+
+    @objc private func openTuning() {
+        tuning.show()
+    }
 
     private var permissionPollTimer: Timer?
     private var isTrusted: Bool = AXIsProcessTrusted()
@@ -118,8 +124,16 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         }
         menu.addItem(openMouseSettingsMenuItem)
         menu.addItem(.separator())
+        menu.addItem(withTitle: "탭 인식 설정 및 로그 기반 AI 최적화…", action: #selector(openTuning), keyEquivalent: "").target = self
         menu.addItem(loggingMenuItem)
-        menu.addItem(withTitle: "최근 24시간 터치 로그 열기…", action: #selector(openTouchLogs), keyEquivalent: "").target = self
+        for days in TouchLog.retentionChoices {
+            let title = days == 1 ? "24시간 (기본값)" : "\(days)일"
+            let item = retentionMenu.addItem(withTitle: title, action: #selector(changeRetention(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = days
+        }
+        menu.addItem(withTitle: "로그 보관 및 분석 기간", action: nil, keyEquivalent: "").submenu = retentionMenu
+        menu.addItem(withTitle: "터치 로그 열기…", action: #selector(openTouchLogs), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(quitMenuItem)
 
@@ -214,6 +228,9 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
         secondaryModeMenuItem.title = "보조 클릭: \(mode.displayDescription)"
         toggleEnabledMenuItem.state = enabled ? .on : .off
+        for item in retentionMenu.items {
+            item.state = item.tag == TouchLog.shared.retentionDays ? .on : .off
+        }
         loggingMenuItem.state = TouchLog.shared.isEnabled ? .on : .off
         showIconMenuItem.state = statusItem == nil ? .off : .on
         launchAtLoginMenuItem.state = LaunchAtLoginManager.isEnabled ? .on : .off
@@ -265,6 +282,19 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         if let url = URL(string: "x-apple.systempreferences:com.apple.Mouse-Settings.extension") {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    @objc private func changeRetention(_ sender: NSMenuItem) {
+        if sender.tag < TouchLog.shared.retentionDays {
+            let alert = NSAlert()
+            alert.messageText = "로그 보관 기간을 줄이시겠습니까?"
+            alert.informativeText = "최근 \(sender.tag)일보다 오래된 터치 로그는 삭제되며 복구할 수 없습니다."
+            alert.addButton(withTitle: "취소")
+            alert.addButton(withTitle: "기간 줄이기")
+            guard alert.runModal() == .alertSecondButtonReturn else { return }
+        }
+        TouchLog.shared.retentionDays = sender.tag
+        refreshUI()
     }
 
     @objc private func toggleLogging() {

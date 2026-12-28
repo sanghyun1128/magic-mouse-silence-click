@@ -5,7 +5,7 @@ import IOKit
 import MagicMouseCore
 
 enum AppVersion {
-    static let current = "0.1.5"
+    static let current = "0.2.0"
 }
 
 @MainActor

@@ -10,6 +10,18 @@ final class TouchLog: @unchecked Sendable {
         get { !UserDefaults.standard.bool(forKey: "disableTouchLog") }
         set { UserDefaults.standard.set(!newValue, forKey: "disableTouchLog") }
     }
+    static let retentionChoices = [1, 3, 7]
+    var retentionDays: Int {
+        get {
+            let days = UserDefaults.standard.integer(forKey: "touchLogRetentionDays")
+            return Self.retentionChoices.contains(days) ? days : 1
+        }
+        set {
+            guard Self.retentionChoices.contains(newValue) else { return }
+            UserDefaults.standard.set(newValue, forKey: "touchLogRetentionDays")
+            queue.async { self.prune() }
+        }
+    }
     private let queue = DispatchQueue(label: "MagicMouseSilenceClick.logging", qos: .utility)
     private let cleanup: DispatchSourceTimer
     private let formatter = ISO8601DateFormatter()
@@ -22,33 +34,28 @@ final class TouchLog: @unchecked Sendable {
         cleanup = DispatchSource.makeTimerSource(queue: queue)
         cleanup.schedule(deadline: .now(), repeating: 300, leeway: .seconds(10))
         cleanup.setEventHandler { [weak self] in self?.prune() }
+        queue.async {
+            do {
+                try TouchLogFiles.removeLegacy(in: self.directory)
+            } catch {
+                NSLog("Legacy touch log cleanup failed (error %ld)", (error as NSError).code)
+            }
+        }
         cleanup.resume()
     }
 
-    func record(_ contact: TapRecognizer.ContactReport) {
+    func record(_ contact: TapRecognizer.ContactReport, at now: Date = Date(),
+                queueDelay: TimeInterval? = nil, failure: String? = nil) {
         guard isEnabled else { return }
-        let now = Date()
         queue.async {
-            let metrics = String(
-                format: "durationMs=%.0f surface=(%.3f,%.3f) travelMM=%.2f cursorDelta=%.1f peakZ=%.3f",
-                contact.duration * 1000, contact.position.x, contact.position.y,
-                contact.travelMM, Double(contact.cursorTravel), contact.peakZ
-            )
-            let name = contact.appName.components(separatedBy: .controlCharacters).joined(separator: " ")
-            self.append("app=[\(name)] result=\(contact.result) anchored=\(contact.anchored) \(metrics)", at: now)
+            self.append(contact.logLine(queueDelay: queueDelay, failure: failure), at: now)
         }
-    }
-
-    func clickFailed(_ reason: String) {
-        guard isEnabled else { return }
-        let now = Date()
-        queue.async { self.append("clickFailed=\(reason)", at: now) }
     }
 
     private func append(_ message: String, at date: Date) {
         let hour = Int(date.timeIntervalSince1970 / 3600)
         do {
-            let url = directory.appendingPathComponent("touch-\(hour).log")
+            let url = directory.appendingPathComponent(TouchLogFiles.name(hour: hour))
             if lastHour != hour || handle == nil || !fileManager.fileExists(atPath: url.path) {
                 try fileManager.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
@@ -72,22 +79,22 @@ final class TouchLog: @unchecked Sendable {
 
     // Only the hour straddling the cutoff needs a partial rewrite.
     private func prune() {
-        let cutoff = Date().addingTimeInterval(-86400)
+        let cutoff = Date().addingTimeInterval(-86400 * Double(retentionDays))
         let boundary = Int(cutoff.timeIntervalSince1970 / 3600)
         guard let files = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
         for url in files where url.pathExtension == "log" {
-            let name = url.deletingPathExtension().lastPathComponent
-            guard name.hasPrefix("touch-"), let hour = Int(name.dropFirst(6)), hour <= boundary else { continue }
+            guard let hour = TouchLogFiles.hour(of: url), hour <= boundary else { continue }
             do {
                 if hour < boundary {
                     try fileManager.removeItem(at: url)
                     continue
                 }
                 let lines = try String(contentsOf: url, encoding: .utf8).split(separator: "\n")
-                let recent = lines.drop { line in
+                // Click reports arrive after posting and can be slightly out of timestamp order.
+                let recent = lines.filter { line in
                     guard let stamp = line.split(separator: " ", maxSplits: 1).first,
-                          let date = formatter.date(from: String(stamp)) else { return true }
-                    return date < cutoff
+                          let date = formatter.date(from: String(stamp)) else { return false }
+                    return date >= cutoff
                 }
                 if recent.isEmpty {
                     try fileManager.removeItem(at: url)
@@ -99,5 +106,41 @@ final class TouchLog: @unchecked Sendable {
                 NSLog("Touch log cleanup failed (error %ld)", (error as NSError).code)
             }
         }
+    }
+}
+
+extension TouchLog {
+    func evidence(profile: TapProfile, goal: TapEvidence.Goal, since: Date) async -> TapEvidence {
+        let directory = directory
+        let hours = retentionDays * 24
+        return await Task.detached(priority: .utility) {
+            var evidence = TapEvidence(profile: profile, goal: goal)
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            let now = Date()
+            let cutoff = max(since, now.addingTimeInterval(-3600 * Double(hours)))
+            let hour = Int(now.timeIntervalSince1970 / 3600)
+            var remaining = 20_000
+            for offset in 0...hours {
+                if hour - offset < Int(cutoff.timeIntervalSince1970 / 3600) { break }
+                let url = directory.appendingPathComponent(TouchLogFiles.name(hour: hour - offset))
+                guard let file = try? FileHandle(forReadingFrom: url) else { continue }
+                defer { try? file.close() }
+                guard let end = try? file.seekToEnd() else { continue }
+                let length = min(end, 4 * 1024 * 1024)
+                guard (try? file.seek(toOffset: end - length)) != nil,
+                      let data = try? file.read(upToCount: Int(length)) else { continue }
+                let lines = String(decoding: data, as: UTF8.self).split(separator: "\n")
+                for line in lines.dropFirst(end > length ? 1 : 0).reversed() {
+                    guard let stamp = line.prefix(40).split(separator: " ").first,
+                          let date = formatter.date(from: String(stamp)),
+                          date >= cutoff, date <= now else { continue }
+                    evidence.record(String(line))
+                    remaining -= 1
+                    if remaining == 0 { return evidence }
+                }
+            }
+            return evidence
+        }.value
     }
 }

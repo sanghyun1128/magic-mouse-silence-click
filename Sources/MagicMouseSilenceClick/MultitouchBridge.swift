@@ -59,6 +59,8 @@ final class MultitouchBridge: @unchecked Sendable {
         let registryEntryID: UInt64
         let device: MTDeviceRef
         let recognizer: TapRecognizer
+        // Filled synchronously by processFrame and consumed on the same serial queue.
+        var pendingClick: TapRecognizer.ContactReport?
         var isStopped: Bool = false
 
         init(
@@ -70,8 +72,15 @@ final class MultitouchBridge: @unchecked Sendable {
             self.bridge = bridge
             self.registryEntryID = registryEntryID
             self.device = device
-            self.recognizer = TapRecognizer(dimensions: dimensions)
-            self.recognizer.onContactEnded = TouchLog.shared.record
+            self.recognizer = TapRecognizer(config: bridge.tapConfig, dimensions: dimensions)
+            self.recognizer.onContactEnded = { [weak self] report in
+                guard TouchLog.shared.isEnabled else { return }
+                if report.isClick {
+                    self?.pendingClick = report
+                } else {
+                    TouchLog.shared.record(report)
+                }
+            }
         }
     }
 
@@ -95,6 +104,18 @@ final class MultitouchBridge: @unchecked Sendable {
     private let eventMonitor: SystemEventMonitor
     private let clickSynthesizer: ClickSynthesizer
     private let debugLogging: Bool
+
+    private var tapConfig = TapPreferences.profile.config
+
+    func apply(_ profile: TapProfile) {
+        processingQueue.async { [weak self] in
+            guard let self else { return }
+            self.tapConfig = profile.config
+            for context in self.activeDevices.values {
+                context.recognizer.apply(self.tapConfig)
+            }
+        }
+    }
 
     var isEnabled: Bool = true {
         didSet {
@@ -584,9 +605,10 @@ final class MultitouchBridge: @unchecked Sendable {
             ) {
                 self.clickSynthesizer.emitClick(
                     action, at: snapshot.cursorPosition, timestamp: now,
-                    maxDrift: context.recognizer.config.maxCursorTravelPx,
-                    monitor: self.eventMonitor
+                    maxDrift: min(8, context.recognizer.config.maxCursorTravelPx),
+                    monitor: self.eventMonitor, report: context.pendingClick
                 )
+                context.pendingClick = nil
             }
         }
     }

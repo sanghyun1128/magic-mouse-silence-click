@@ -1,4 +1,4 @@
-VERSION ?= 0.1.5
+VERSION ?= 0.2.0
 CLANG_CACHE ?= /tmp/clang-module-cache
 SPM_CACHE ?= /tmp/spm-cache
 

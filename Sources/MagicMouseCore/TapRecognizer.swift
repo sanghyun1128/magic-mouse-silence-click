@@ -62,6 +62,14 @@ public final class TapRecognizer {
         var rejection: String?
         var anchorFingerID: Int32?
         var anchorStartPosition: MTPoint?
+        var frames = 1
+        var maxFrameGap: TimeInterval = 0
+        var peakMajorAxis: Float
+        var peakContacts: Int
+        var sawPhysical: Bool
+        var sawMomentum: Bool
+        var liftConflict = false
+        var appChanged = false
     }
 
     public struct ContactReport: Sendable {
@@ -73,6 +81,17 @@ public final class TapRecognizer {
         public let peakZ: Float
         public let anchored: Bool
         public let result: String
+        package let isClick: Bool
+        package let frames: Int
+        package let maxFrameGap: TimeInterval
+        package let peakMajorAxis: Float
+        package let peakContacts: Int
+        package let liftoffSpeed: Float
+        package let endPosition: MTPoint
+        package let fixedBlock: String?
+        package let sinceScroll: TimeInterval
+        package let sincePhysical: TimeInterval
+        package let sinceGesture: TimeInterval
     }
 
     public var onContactEnded: ((ContactReport) -> Void)?
@@ -97,6 +116,15 @@ public final class TapRecognizer {
     ) {
         self.config = config
         self.dimensions = dimensions
+    }
+
+    package func apply(_ newConfig: TapRecognizerConfig) {
+        config = newConfig
+        // Keep held fingers tracked so a settings change cannot manufacture a new tap.
+        for id in trackedContacts.keys {
+            trackedContacts[id]?.rejection = "settingsChanged"
+        }
+        resetMultiClickChain()
     }
 
     public func reset() {
@@ -139,7 +167,7 @@ public final class TapRecognizer {
         let resumed = trackedContacts.values.first.map { timestamp - $0.lastTimestamp > 0.75 } ?? false
         if resumed {
             for contact in trackedContacts.values {
-                report(contact, at: contact.lastTimestamp, result: "frameGap")
+                report(contact, at: contact.lastTimestamp, snapshot: snapshot, result: "frameGap")
             }
             reset()
         }
@@ -153,7 +181,7 @@ public final class TapRecognizer {
                   sample.majorAxis.isFinite, sample.zTotal.isFinite else {
                 // Dropping only the bad sample would falsely signal a lift.
                 for contact in trackedContacts.values {
-                    report(contact, at: timestamp, result: "invalidFrame")
+                    report(contact, at: timestamp, snapshot: snapshot, result: "invalidFrame")
                 }
                 reset()
                 return nil
@@ -173,6 +201,12 @@ public final class TapRecognizer {
             if tracked.rejection == nil && (timestamp < tracked.lastTimestamp || timestamp - tracked.lastTimestamp > 0.15) {
                 tracked.rejection = "frameGap"
             }
+            tracked.frames += 1
+            tracked.maxFrameGap = max(tracked.maxFrameGap, timestamp - tracked.lastTimestamp)
+            tracked.peakMajorAxis = max(tracked.peakMajorAxis, sample.majorAxis)
+            tracked.peakContacts = max(tracked.peakContacts, activeByID.count)
+            tracked.sawPhysical = tracked.sawPhysical || snapshot.isPhysicalButtonPressed
+            tracked.sawMomentum = tracked.sawMomentum || snapshot.isMomentumScrollActive
             tracked.lastTimestamp = timestamp
             tracked.lastPosition = sample.position
             tracked.lastVelocity = sample.velocity
@@ -281,7 +315,11 @@ public final class TapRecognizer {
                     appName: appName,
                     rejection: rejection,
                     anchorFingerID: anchorID,
-                    anchorStartPosition: anchorPos
+                    anchorStartPosition: anchorPos,
+                    peakMajorAxis: sample.majorAxis,
+                    peakContacts: activeByID.count,
+                    sawPhysical: snapshot.isPhysicalButtonPressed,
+                    sawMomentum: snapshot.isMomentumScrollActive
                 )
             }
         }
@@ -296,16 +334,18 @@ public final class TapRecognizer {
         // 6. A hand lift or finger replacement is not a completed tap.
         var candidate: TrackedContact?
         for var contact in lifted {
+            contact.liftConflict = liftedCount > 1 || !newNonGripSamples.isEmpty
+            contact.appChanged = contact.appName != appName
             contact.maxCursorDeltaPx = max(contact.maxCursorDeltaPx, hypot(
                 snapshot.cursorPosition.x - contact.startCursorPosition.x,
                 snapshot.cursorPosition.y - contact.startCursorPosition.y
             ))
             if let reason = contact.rejection {
-                report(contact, at: timestamp, result: reason)
-            } else if liftedCount > 1 || !newNonGripSamples.isEmpty {
-                report(contact, at: timestamp, result: liftedCount > 1 ? "jointLift" : "contactSwap")
+                report(contact, at: timestamp, snapshot: snapshot, result: reason)
+            } else if contact.liftConflict {
+                report(contact, at: timestamp, snapshot: snapshot, result: liftedCount > 1 ? "jointLift" : "contactSwap")
             } else if let reason = rejectionReason(contact, at: timestamp, snapshot: snapshot, appName: appName) {
-                report(contact, at: timestamp, result: reason)
+                report(contact, at: timestamp, snapshot: snapshot, result: reason)
             } else {
                 candidate = contact
             }
@@ -324,7 +364,7 @@ public final class TapRecognizer {
             doubleClickInterval: snapshot.doubleClickInterval
         )
 
-        report(tap, at: timestamp, result: "\(button.rawValue)Click#\(clickCount)")
+        report(tap, at: timestamp, snapshot: snapshot, isClick: true, result: "\(button.rawValue)Click#\(clickCount)")
         return TapClickAction(
             button: button,
             clickCount: clickCount,
@@ -353,12 +393,39 @@ public final class TapRecognizer {
         return false
     }
 
-    private func report(_ contact: TrackedContact, at timestamp: TimeInterval, result: String) {
-        onContactEnded?(ContactReport(
+    private func report(_ contact: TrackedContact, at timestamp: TimeInterval, snapshot: SystemActivitySnapshot,
+                        isClick: Bool = false, result: String) {
+        guard let onContactEnded else { return }
+        let gap = max(contact.maxFrameGap, timestamp - contact.lastTimestamp)
+        let speed = dimensions.speedMMPerSecond(contact.lastVelocity)
+        // A tunable rejection can mask a second, non-adjustable safety check.
+        func fixedBlock() -> String? {
+            if contact.liftConflict { return "liftConflict" }
+            if gap > 0.15 { return "frameGap" }
+            if contact.peakMajorAxis > config.maxFingerMajorAxisMM { return "palm" }
+            if contact.sawPhysical || snapshot.isPhysicalButtonPressed ||
+                snapshot.lastPhysicalClickTimestamp >= contact.startTimestamp { return "physicalButton" }
+            if contact.sawMomentum || snapshot.isMomentumScrollActive { return "momentum" }
+            if snapshot.lastActiveScrollTimestamp >= contact.startTimestamp { return "scroll" }
+            if lastMultiFingerTimestamp >= contact.startTimestamp { return "multiFinger" }
+            if contact.appChanged { return "appChanged" }
+            if contact.peakZTotal < config.minPeakZTotal { return "weakContact" }
+            if contact.maxTravelMM >= config.flickMinTravelMM && speed > config.maxFlickLiftoffSpeedMMPerSec {
+                return "flick"
+            }
+            return anchorRejection(contact)
+        }
+        onContactEnded(ContactReport(
             appName: contact.appName, duration: timestamp - contact.startTimestamp,
             position: contact.startPosition, travelMM: contact.maxTravelMM,
             cursorTravel: contact.maxCursorDeltaPx, peakZ: contact.peakZTotal,
-            anchored: contact.anchorFingerID != nil, result: result
+            anchored: contact.anchorFingerID != nil, result: result,
+            isClick: isClick, frames: contact.frames, maxFrameGap: gap,
+            peakMajorAxis: contact.peakMajorAxis, peakContacts: contact.peakContacts,
+            liftoffSpeed: speed, endPosition: contact.lastPosition, fixedBlock: fixedBlock(),
+            sinceScroll: contact.startTimestamp - snapshot.lastActiveScrollTimestamp,
+            sincePhysical: contact.startTimestamp - snapshot.lastPhysicalClickTimestamp,
+            sinceGesture: contact.startTimestamp - lastMultiFingerTimestamp
         ))
     }
 
