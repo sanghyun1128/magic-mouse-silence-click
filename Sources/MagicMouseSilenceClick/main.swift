@@ -5,7 +5,7 @@ import IOKit
 import MagicMouseCore
 
 enum AppVersion {
-    static let current = "0.1.1"
+    static let current = "0.1.2"
 }
 
 @MainActor
@@ -73,6 +73,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 bridge: bridge
             )
         }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        statusBarController?.showMenuIfHidden()
+        return true
     }
 
     func applicationWillTerminate(_ notification: Notification) {

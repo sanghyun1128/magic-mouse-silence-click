@@ -9,7 +9,8 @@ import MagicMouseCore
 final class StatusBarController: NSObject, NSMenuDelegate {
     private static let enabledDefaultsKey = "tapToClickEnabled"
 
-    private let statusItem: NSStatusItem
+    private static let hiddenDefaultsKey = "hideMenuBarIcon"
+    private var statusItem: NSStatusItem?
     private let menu = NSMenu()
 
     private let statusMenuItem = NSMenuItem(title: "상태 확인 중...", action: nil, keyEquivalent: "")
@@ -27,6 +28,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private let launchAtLoginMenuItem = NSMenuItem(
         title: "로그인 시 자동 실행",
         action: #selector(toggleLaunchAtLogin),
+        keyEquivalent: ""
+    )
+    private let showIconMenuItem = NSMenuItem(
+        title: "메뉴 막대에 아이콘 표시",
+        action: #selector(toggleMenuBarIcon),
         keyEquivalent: ""
     )
     private let openMouseSettingsMenuItem = NSMenuItem(
@@ -55,7 +61,6 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         self.settings = settings
         self.eventMonitor = eventMonitor
         self.bridge = bridge
-        self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
 
         let defaults = UserDefaults.standard
@@ -89,6 +94,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             permissionMenuItem,
             toggleEnabledMenuItem,
             launchAtLoginMenuItem,
+            showIconMenuItem,
             openMouseSettingsMenuItem,
             quitMenuItem
         ] {
@@ -102,12 +108,27 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         menu.addItem(toggleEnabledMenuItem)
         if LaunchAtLoginManager.isRunningFromAppBundle {
             menu.addItem(launchAtLoginMenuItem)
+            menu.addItem(showIconMenuItem)
         }
         menu.addItem(openMouseSettingsMenuItem)
         menu.addItem(.separator())
         menu.addItem(quitMenuItem)
 
-        statusItem.menu = menu
+        if !LaunchAtLoginManager.isRunningFromAppBundle || !UserDefaults.standard.bool(forKey: Self.hiddenDefaultsKey) {
+            showStatusItem()
+        }
+    }
+
+    private func showStatusItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.menu = menu
+        statusItem = item
+    }
+
+    func showMenuIfHidden() {
+        guard statusItem == nil else { return }
+        NSApp.activate()
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -159,7 +180,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         let mode = settings.currentSecondaryClickMode()
 
         // Update Menu Bar Icon (Custom vector template matching the center mouse shape of AppIcon #4)
-        if let button = statusItem.button {
+        if let button = statusItem?.button {
             let isActive = isTrusted && enabled && deviceCount > 0
             button.image = Self.makeCenterMouseMenuBarIcon(active: isActive, needsPermission: !isTrusted)
             button.title = ""
@@ -184,10 +205,30 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
         secondaryModeMenuItem.title = "보조 클릭: \(mode.displayDescription)"
         toggleEnabledMenuItem.state = enabled ? .on : .off
+        showIconMenuItem.state = statusItem == nil ? .off : .on
         launchAtLoginMenuItem.state = LaunchAtLoginManager.isEnabled ? .on : .off
     }
 
     // MARK: - Actions
+
+    @objc private func toggleMenuBarIcon() {
+        if let item = statusItem {
+            let alert = NSAlert()
+            alert.messageText = "메뉴 막대에서 아이콘을 숨길까요?"
+            alert.informativeText = "앱은 계속 실행됩니다. 설정 메뉴를 다시 열려면 Spotlight나 Finder에서 MagicMouseSilenceClick을 다시 여세요."
+            alert.addButton(withTitle: "숨기기")
+            alert.addButton(withTitle: "취소").keyEquivalent = "\u{1b}"
+            NSApp.activate()
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            item.menu = nil
+            NSStatusBar.system.removeStatusItem(item)
+            statusItem = nil
+        } else {
+            showStatusItem()
+        }
+        UserDefaults.standard.set(statusItem == nil, forKey: Self.hiddenDefaultsKey)
+        refreshUI()
+    }
 
     @objc private func toggleTapToClick() {
         bridge.isEnabled.toggle()
