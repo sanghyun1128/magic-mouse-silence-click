@@ -1,6 +1,6 @@
 cask "magic-mouse-silence-click" do
-  version "0.2.0"
-  sha256 "9943ad45d51fbd05e92dbf5f20b07e0a20b9b26c1906cea51222ee192ab766f5"
+  version "0.3.0"
+  sha256 "431d4d39cd9a3e3e49d93f88282a254d747b9a1c3aeb998c75c3c985d83ad517"
 
   url "https://github.com/sanghyun1128/magic-mouse-silence-click/releases/download/v#{version}/MagicMouseSilenceClick-#{version}-macos.zip"
   name "Magic Mouse Silence Click"
