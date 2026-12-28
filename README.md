@@ -1,9 +1,15 @@
-# Magic Mouse Silence Click
+<p align="center">
+  <img src="assets/app-icon.png" alt="Magic Mouse Silence Click" width="128" height="128" />
+</p>
 
-[![Latest Release](https://img.shields.io/github/v/release/sanghyun1128/magic-mouse-silence-click?label=Release&color=blue)](https://github.com/sanghyun1128/magic-mouse-silence-click/releases/latest)
-[![CI](https://github.com/sanghyun1128/magic-mouse-silence-click/actions/workflows/ci.yml/badge.svg)](https://github.com/sanghyun1128/magic-mouse-silence-click/actions/workflows/ci.yml)
-[![Platform](https://img.shields.io/badge/macOS-14.0%2B-black?logo=apple)](https://github.com/sanghyun1128/magic-mouse-silence-click)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
+<h1 align="center">Magic Mouse Silence Click</h1>
+
+<p align="center">
+  <a href="https://github.com/sanghyun1128/magic-mouse-silence-click/releases/latest"><img src="https://img.shields.io/github/v/release/sanghyun1128/magic-mouse-silence-click?label=Release&color=blue" alt="Latest Release" /></a>
+  <a href="https://github.com/sanghyun1128/magic-mouse-silence-click/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/sanghyun1128/magic-mouse-silence-click/ci.yml?branch=main&label=CI" alt="CI" /></a>
+  <a href="https://github.com/sanghyun1128/magic-mouse-silence-click"><img src="https://img.shields.io/badge/macOS-14.0%2B-black?logo=apple" alt="Platform" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License: MIT" /></a>
+</p>
 
 매직트랙패드(Magic Trackpad)의 **탭하여 클릭하기(Tap to click)** 옵션처럼, **Apple Magic Mouse**에서도 물리 버튼을 딸깍 누르지 않고 표면을 가볍게 터치(탭)하는 것만으로 클릭되게 해 주는 초경량 무소음 macOS 메뉴바 프로그램입니다.
 

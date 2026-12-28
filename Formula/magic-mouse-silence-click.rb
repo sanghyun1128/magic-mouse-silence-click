@@ -19,6 +19,7 @@ class MagicMouseSilenceClick < Formula
     (app_bundle/"Contents/Resources").mkpath
 
     cp "Resources/Info.plist", app_bundle/"Contents/Info.plist"
+    cp "Resources/AppIcon.icns", app_bundle/"Contents/Resources/AppIcon.icns" if (buildpath/"Resources/AppIcon.icns").exist?
     cp bin_path, app_bundle/"Contents/MacOS/magic-mouse-silence-click"
     (app_bundle/"Contents/PkgInfo").write("APPL????")
 

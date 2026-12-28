@@ -158,24 +158,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         let enabled = bridge.isEnabled
         let mode = settings.currentSecondaryClickMode()
 
-        // Update Menu Bar Icon
+        // Update Menu Bar Icon (Custom vector template matching the center mouse shape of AppIcon #4)
         if let button = statusItem.button {
-            let symbolName: String
-            if !isTrusted {
-                symbolName = "exclamationmark.triangle"
-            } else if enabled && deviceCount > 0 {
-                symbolName = "computermouse.fill"
-            } else {
-                symbolName = "computermouse"
-            }
-
-            if let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "Magic Mouse Silence Click") {
-                image.isTemplate = true
-                button.image = image
-                button.title = ""
-            } else {
-                button.title = enabled ? "🖱️" : "🖱"
-            }
+            let isActive = isTrusted && enabled && deviceCount > 0
+            button.image = Self.makeCenterMouseMenuBarIcon(active: isActive, needsPermission: !isTrusted)
+            button.title = ""
             button.appearsDisabled = !enabled || !isTrusted
             button.toolTip = "Magic Mouse Silence Click (터치하여 클릭)"
         }
@@ -233,5 +220,108 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         bridge.stop()
         eventMonitor.stop()
         NSApplication.shared.terminate(nil)
+    }
+
+    /// Draws the signature center mouse shape (stadium capsule + upper circular touch well + center tap dot)
+    /// as a Retina-sharp macOS template image (`isTemplate = true`) that adapts automatically to Light and Dark menu bars.
+    private static func makeCenterMouseMenuBarIcon(active: Bool, needsPermission: Bool) -> NSImage {
+        let size = NSSize(width: 18, height: 18)
+        let image = NSImage(size: size, flipped: false) { _ in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+
+            let capsuleRect = CGRect(x: 3.7, y: 1.0, width: 10.6, height: 16.0)
+            let capsuleRadius: CGFloat = 5.3
+            let tapCenter = CGPoint(x: 9.0, y: 11.45)
+            let outerWellR: CGFloat = 3.15
+            let innerDotR: CGFloat = 1.48
+
+            if active {
+                // 1. Filled stadium mouse body with upper circular touch well cut out cleanly
+                ctx.saveGState()
+                let bodyWithHole = CGMutablePath()
+                bodyWithHole.addRoundedRect(in: capsuleRect, cornerWidth: capsuleRadius, cornerHeight: capsuleRadius)
+                bodyWithHole.addEllipse(in: CGRect(
+                    x: tapCenter.x - outerWellR,
+                    y: tapCenter.y - outerWellR,
+                    width: outerWellR * 2,
+                    height: outerWellR * 2
+                ))
+                ctx.addPath(bodyWithHole)
+                ctx.setFillColor(NSColor.black.withAlphaComponent(0.92).cgColor)
+                ctx.drawPath(using: .eoFill)
+                ctx.restoreGState()
+
+                // 2. Subtle frosted glass tint inside the circular touch well
+                ctx.saveGState()
+                ctx.setFillColor(NSColor.black.withAlphaComponent(0.16).cgColor)
+                ctx.fillEllipse(in: CGRect(
+                    x: tapCenter.x - outerWellR,
+                    y: tapCenter.y - outerWellR,
+                    width: outerWellR * 2,
+                    height: outerWellR * 2
+                ))
+                ctx.restoreGState()
+
+                // 3. Crisp solid center tap dot
+                ctx.saveGState()
+                ctx.setFillColor(NSColor.black.cgColor)
+                ctx.fillEllipse(in: CGRect(
+                    x: tapCenter.x - innerDotR,
+                    y: tapCenter.y - innerDotR,
+                    width: innerDotR * 2,
+                    height: innerDotR * 2
+                ))
+                ctx.restoreGState()
+            } else {
+                // Outlined stadium mouse + circular touch ring & center tap dot for standby/paused state
+                let strokeRect = capsuleRect.insetBy(dx: 0.7, dy: 0.7)
+                let strokeRadius = strokeRect.width * 0.5
+                ctx.saveGState()
+                let outline = CGPath(
+                    roundedRect: strokeRect,
+                    cornerWidth: strokeRadius,
+                    cornerHeight: strokeRadius,
+                    transform: nil
+                )
+                ctx.addPath(outline)
+                ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.88).cgColor)
+                ctx.setLineWidth(1.4)
+                ctx.strokePath()
+
+                let ringR: CGFloat = 2.65
+                ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.55).cgColor)
+                ctx.setLineWidth(1.0)
+                ctx.strokeEllipse(in: CGRect(
+                    x: tapCenter.x - ringR,
+                    y: tapCenter.y - ringR,
+                    width: ringR * 2,
+                    height: ringR * 2
+                ))
+
+                let dotR: CGFloat = 1.25
+                ctx.setFillColor(NSColor.black.withAlphaComponent(0.90).cgColor)
+                ctx.fillEllipse(in: CGRect(
+                    x: tapCenter.x - dotR,
+                    y: tapCenter.y - dotR,
+                    width: dotR * 2,
+                    height: dotR * 2
+                ))
+
+                if needsPermission {
+                    // Small badge dot at bottom-right corner when permission is still pending
+                    ctx.setBlendMode(.clear)
+                    ctx.fillEllipse(in: CGRect(x: 12.2, y: 0.4, width: 4.8, height: 4.8))
+                    ctx.setBlendMode(.normal)
+                    ctx.setFillColor(NSColor.black.cgColor)
+                    ctx.fillEllipse(in: CGRect(x: 13.1, y: 1.3, width: 3.0, height: 3.0))
+                }
+                ctx.restoreGState()
+            }
+
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Magic Mouse Silence Click"
+        return image
     }
 }
