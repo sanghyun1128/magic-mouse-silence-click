@@ -58,12 +58,7 @@ brew uninstall --cask --zap magic-mouse-silence-click
 
 1. [**최신 MagicMouseSilenceClick-macos.zip**](https://github.com/sanghyun1128/magic-mouse-silence-click/releases/latest/download/MagicMouseSilenceClick-macos.zip) 파일을 다운로드하여 압축을 풉니다.
 2. `MagicMouseSilenceClick.app`을 **응용 프로그램(`/Applications`)** 폴더로 옮깁니다.
-3. 오픈소스 무료 배포 앱이므로 최초 실행 시 macOS 보안 확인 창이 뜨면 아래 명령을 한 번 실행하거나(또는 `시스템 설정 > 개인정보 보호 및 보안 > 확인 없이 열기`), 앱을 실행합니다:
-   ```bash
-   xattr -dr com.apple.quarantine /Applications/MagicMouseSilenceClick.app
-   open -a MagicMouseSilenceClick
-   ```
-   *(Homebrew Cask로 설치하면 위 과정이 자동으로 처리됩니다.)*
+3. 응용 프로그램에서 앱을 실행합니다. v0.1.3부터 공식 ZIP과 Homebrew Cask는 Developer ID 서명과 Apple 공증을 거친 앱을 제공합니다.
 
 ---
 
@@ -96,7 +91,7 @@ macOS 보안 정책상 마우스 클릭 이벤트를 모든 화면에 전달하�
 
 ### C. 업데이트(`brew upgrade`) 또는 재설치 후 작동하지 않을 때
 
-- 무료 배포(Ad-hoc 서명) 특성상 앱이 새 버전으로 교체되면 macOS가 이전 버전의 권한 기록과 다른 앱으로 판단할 수 있습니다.
+- v0.1.2 이하에서 정식 서명 버전으로 처음 전환할 때 권한을 다시 승인해야 할 수 있습니다. 직접 빌드하거나 Homebrew Formula로 설치한 앱은 임시 서명을 사용합니다.
 - 설정 목록에서 `Magic Mouse Silence Click`의 접근 권한을 제거(`-` 버튼 또는 `접근 권한 제거`)한 뒤 다시 추가하거나, 터미널에서 아래 두 줄로 권한을 초기화한 뒤 다시 허용해 주세요:
   ```bash
   tccutil reset Accessibility io.github.sanghyun1128.magic-mouse-silence-click
@@ -138,7 +133,7 @@ macOS 보안 정책상 마우스 클릭 이벤트를 모든 화면에 전달하�
 # 단위 테스트 실행
 make test
 
-# 서명된 .app 번들 및 배포용 .zip 생성 (dist/)
+# 로컬 테스트용 임시 서명 .app 번들 및 .zip 생성 (dist/)
 make app
 
 # 로컬 Homebrew Tap을 통해 현재 Mac에 즉시 설치

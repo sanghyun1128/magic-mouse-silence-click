@@ -7,7 +7,7 @@ cd "$ROOT_DIR"
 APP_NAME="MagicMouseSilenceClick"
 EXECUTABLE_NAME="magic-mouse-silence-click"
 BUNDLE_ID="io.github.sanghyun1128.magic-mouse-silence-click"
-VERSION="${VERSION:-0.1.2}"
+VERSION="${VERSION:-0.1.3}"
 UNIVERSAL="${UNIVERSAL:-0}"
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
@@ -59,21 +59,6 @@ echo "==> Code signing $APP_BUNDLE (ad-hoc, identifier: $BUNDLE_ID)..."
 codesign --force --deep --sign - --identifier "$BUNDLE_ID" "$APP_BUNDLE"
 codesign --verify --verbose=2 "$APP_BUNDLE"
 
-VERSIONED_ZIP="$DIST_DIR/${APP_NAME}-${VERSION}-macos.zip"
-LATEST_ZIP="$DIST_DIR/${APP_NAME}-macos.zip"
-rm -f "$VERSIONED_ZIP" "$LATEST_ZIP" "$DIST_DIR/SHA256SUMS.txt"
-
-ditto -c -k --keepParent "$APP_BUNDLE" "$VERSIONED_ZIP"
-cp "$VERSIONED_ZIP" "$LATEST_ZIP"
-
-(
-    cd "$DIST_DIR"
-    shasum -a 256 "${APP_NAME}-${VERSION}-macos.zip" "${APP_NAME}-macos.zip" > SHA256SUMS.txt
-)
-
-SHA256="$(shasum -a 256 "$VERSIONED_ZIP" | awk '{print $1}')"
-echo "==> Done!"
-echo "    App Bundle : $APP_BUNDLE"
-echo "    Version Zip: $VERSIONED_ZIP"
-echo "    Latest Zip : $LATEST_ZIP"
-echo "    SHA256     : $SHA256"
+if [[ "${SKIP_ARCHIVE:-0}" != 1 ]]; then
+    bash "$ROOT_DIR/scripts/archive-app.sh" "$VERSION"
+fi
